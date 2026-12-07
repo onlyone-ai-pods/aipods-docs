@@ -25,7 +25,7 @@ Los sueldos, CUIL y cargas de familia son datos personales (Ley 25.326) y los m�
 | ID | Requisito | Verificación |
 |---|---|---|
 | `SPEC-CORE-77.R1` | **Intenciones del pod.** `POD_PAYROLL_AR` clasifica en `informational` (normativa), `explain` (un recibo o una corrida), `simulate` (escenarios) y `operational` (aprobar, rechazar o reliquidar), con el mismo criterio de SPEC-CORE-72.R1. Comandos: `/normativa`, `/recibo`, `/simular`, `/corrida`. | Test del clasificador con un ejemplo por intención. |
-| `SPEC-CORE-77.R2` | **Normativa con RAG GLOBAL.** Se ingieren como documentos GLOBAL, con `FileSanitizer`, la Ley 27.802, los decretos 315, 407 y 408/2026, la RG ARCA 5844/2026 y los manuales de F931 y F.1357. Las respuestas citan documento y página. | Test: la pregunta "¿desde cuándo rige el FAL?" cita el Decreto 408/2026. |
+| `SPEC-CORE-77.R2` | **Normativa con RAG GLOBAL.** Se ingieren como documentos GLOBAL, con `FileSanitizer`, la Ley 27.802, los decretos 315, 407, 408 y 1228/2026, la RG ARCA 5844/2026 y los manuales de F931 y F.1357. Las respuestas citan documento y página. | Test: la pregunta "¿desde cuándo rige el FAL?" cita los decretos 408/2026 y 1228/2026. |
 | `SPEC-CORE-77.R3` | **Explicar un recibo.** Con un `run_id` y un id externo de empleado, el pod compara el recibo con el del período anterior guardado (SPEC-CORE-76.R15), lista las líneas que cambiaron con su importe y el instituto o parámetro que lo explica (versión y vigencia de SPEC-CORE-75.R5). El LLM solo redacta: las diferencias las calcula Go. | Test: un cambio de escala de paritaria aparece como motivo con su vigencia. |
 | `SPEC-CORE-77.R4` | **Simular.** Gross-up, aumento porcentual, cambio de categoría o "este período con la ley anterior" sobre un recibo existente. La simulación usa el motor en memoria y no se guarda ni descuenta cuota. | Test: la simulación no crea filas en `payroll_runs`. |
 | `SPEC-CORE-77.R5` | **Aprobación de corridas.** Si Odoo envía la corrida con `requires_approval = true`, al terminar queda `awaiting_approval`. El pod arma un `DryRunResult` con `RequiresHumanApproval = true`: cantidad de recibos, neto total, costo laboral total, régimen por recibo y las alertas de R6. Aprobar pasa la corrida a `done` y dispara el webhook; rechazar la pasa a `cancelled` con el motivo. | Test de flujo completo con aprobación y con rechazo. |
@@ -53,7 +53,7 @@ Feature: Asistente de nómina con datos salariales protegidos
   Scenario: Pregunta normativa
     Given un usuario autenticado de cualquier rol
     When pregunta desde cuándo rige el Fondo de Asistencia Laboral
-    Then el pod responde con la fecha y cita el Decreto 408/2026
+    Then el pod responde 2026-12-01 y cita los decretos 408/2026 y 1228/2026
 
   Scenario: Explicar una baja del neto
     Given un usuario payroll_manager del tenant ACME con payroll_llm_enabled=true

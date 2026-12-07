@@ -15,7 +15,7 @@ La liquidación de sueldos argentina vive hoy en una suite de Odoo 18 (repo `mar
 
 1. **Cálculo monolítico en Python.** 47 reglas salariales en XML (33 en el core, el resto en Ganancias, sindicatos, ART y contabilidad). Ganancias RG830 relee todos los recibos del año de cada empleado en cada cálculo.
 2. **Motor Go de prueba.** El hito del proyecto es sacar el cálculo del cliente. `compute_sheet` ya llama a `saas_engine_go`, pero ese motor calcula valores de ejemplo (básico, 11%, 3%, 3% y una Ganancias ficticia al 35%), ignora el tope SIPA, usa `float64` y no ejecuta Starlark. Al conectarlo, las 47 reglas dejaron de ejecutarse.
-3. **Ley nueva.** La Ley 27.802 de Modernización Laboral se publicó en el Boletín Oficial el 2026-03-06 y rige desde esa fecha. Sus decretos reglamentarios ponen en vigencia institutos en fechas distintas (recibo nuevo 2026-06-01, incentivo RIFL para altas desde 2026-05-01, FAL desde 2026-11-01). Una cautelar suspendió 82 artículos entre el 2026-03-30 y el 2026-04-23.
+3. **Ley nueva.** La Ley 27.802 de Modernización Laboral se publicó en el Boletín Oficial el 2026-03-06 y rige desde esa fecha. Sus decretos reglamentarios ponen en vigencia institutos en fechas distintas (recibo nuevo 2026-06-01, incentivo RIFL para altas desde 2026-05-01, FAL desde 2026-12-01). Una cautelar suspendió 82 artículos entre el 2026-03-30 y el 2026-04-23.
 
 Decisión de Martin (2026-12-07): el motor se basa en la ley nueva, pero tiene que poder liquidar con el régimen anterior. Eso cubre períodos devengados antes de cada vigencia, reliquidaciones retroactivas y relaciones alcanzadas por disposiciones transitorias.
 
@@ -42,26 +42,27 @@ El régimen no es un interruptor único. Cada instituto legal tiene su propia vi
 
 | ID | Requisito | Verificación |
 |---|---|---|
-| `SPEC-CORE-75.R5` | **Vigencia por instituto.** Tabla GLOBAL `payroll_legal_institutes`: código del instituto, versión (`legacy` o `ley_27802`), intervalos de vigencia, fecha que lo rige (`accrual` = devengamiento, `hire` = alta, `termination` = egreso, `payment` = pago), norma y artículo de origen con enlace. El motor resuelve cada instituto con la fecha indicada. Ejemplo: en la corrida de 2026-11, el FAL se resuelve por devengamiento y el RIFL por la fecha de alta de cada empleado. | Test: una corrida de 2026-02 usa todas las versiones `legacy`; una de 2026-11 usa `ley_27802` en los institutos vigentes y `legacy` en los demás. |
-| `SPEC-CORE-75.R6` | **Suspensiones.** Un instituto admite intervalos suspendidos, cada uno con su fuente (por ejemplo, la cautelar del 2026-03-30 al 2026-04-23). En un intervalo suspendido rige la versión `legacy`. Cargar o levantar una suspensión es una nueva versión de la tabla, sin deploy. | Test: con una suspensión cargada, un período dentro del intervalo usa `legacy`; al levantarla, una reliquidación del mismo período usa la versión que diga la tabla nueva. |
+| `SPEC-CORE-75.R5` | **Vigencia por instituto.** Tabla GLOBAL `payroll_legal_institutes`: código del instituto, versión (`legacy` o `ley_27802`), intervalos de vigencia, fecha que lo rige (`accrual` = devengamiento, `hire` = alta, `termination` = egreso, `payment` = pago), norma y artículo de origen con enlace. El motor resuelve cada instituto con la fecha indicada. Ejemplo: en la corrida de 2026-12, el FAL se resuelve por devengamiento y el RIFL por la fecha de alta de cada empleado. | Test: una corrida de 2026-02 usa todas las versiones `legacy`; una de 2026-12 usa `ley_27802` en los institutos vigentes y `legacy` en los demás. |
+| `SPEC-CORE-75.R6` | **Suspensiones.** Un instituto admite intervalos suspendidos, cada uno con su fuente y su alcance: toda la plataforma (por ejemplo, la cautelar del 2026-03-30 al 2026-04-23) o solo uno o más CCT (por ejemplo, el tope del art. 133 en Comercio por la Disposición 839/2026). En un intervalo suspendido rige la versión `legacy` para lo alcanzado. Cargar o levantar una suspensión es una nueva versión de la tabla, sin deploy. | Test: con una suspensión cargada, un período dentro del intervalo usa `legacy`; al levantarla, una reliquidación del mismo período usa la versión que diga la tabla nueva. |
 | `SPEC-CORE-75.R7` | **Régimen anterior forzado.** Para relaciones alcanzadas por disposiciones transitorias, convenios con ultraactividad u órdenes judiciales, la corrida puede pedir `legacy` por empleado e instituto. Solo se admite en institutos marcados como `overridable` en la tabla, exige un motivo de texto y queda en la auditoría con el actor. | Test: override en un instituto `overridable` aplica `legacy` y escribe `payroll.regime_override` en `audit_log`; en uno no `overridable` la corrida responde 422. |
 | `SPEC-CORE-75.R8` | **Reliquidación retroactiva.** Una corrida `adjustment` declara el período original. El motor usa las versiones de institutos y parámetros vigentes en ese período, salvo los parámetros que el ajuste cambia de forma explícita (por ejemplo, una escala de paritaria retroactiva). | Test: un ajuste de 2026-01 liquidado en 2026-12 no aplica FAL ni el formato de costo laboral de 2026-06. |
 | `SPEC-CORE-75.R9` | **Régimen informado.** Cada recibo informa `regime_summary`: `legacy` si todos los institutos aplicados son `legacy`, `ley_27802` si todos son nuevos, o `mixed` con la lista de institutos y su versión. | Test sobre los tres casos. |
 
 ### 2.3 Institutos a modelar en la primera versión
 
-Los valores de esta tabla se cargan como parámetros GLOBAL (R11), nunca en el código. Los marcados "a verificar" tienen fuentes secundarias que no coinciden o no dan la cifra; no se activan en producción hasta cotejarlos con el texto del Boletín Oficial (R13).
+Los valores de esta tabla se cargan como parámetros GLOBAL (R11), nunca en el código, y no se activan en producción hasta cotejarlos con el texto del Boletín Oficial (R13). FAL y art. 133 se cotejaron el 2026-12-07 con el Decreto 408/2026 en la biblioteca de ARCA y con notas que transcriben la ley.
 
 | Instituto | Régimen anterior (`legacy`) | Ley 27.802 (`ley_27802`) | Vigencia y fecha que lo rige | Fuente |
 |---|---|---|---|---|
 | Contribuciones patronales RIFL | Régimen general | 5% total (2% SIPA, Asignaciones Familiares y Fondo Nacional de Empleo + 3% INSSJP) durante 48 meses desde el alta; modalidad 710; excluye empleadores en REPSAL | Altas del 2026-05-01 al 2027-04-30; rige por `hire` | Decreto 315/2026, RG ARCA 5844/2026 |
-| Fondo de Asistencia Laboral (FAL) | No existe | 1% de la nómina (grandes) o 2,5% (MiPyME). Una fuente dice que se detrae de las contribuciones patronales y otra que lo financian aportes del trabajador: **a verificar** | Desde 2026-11-01; rige por `accrual` | Decreto 408/2026 |
+| Fondo de Asistencia Laboral (FAL) | No existe | Contribución patronal del 1% (grandes) o 2,5% (MiPyME con certificado) sobre la base de contribuciones al SIPA. No suma costo: el empleador la detrae de sus contribuciones a los subsistemas de las Leyes 19.032, 24.013, 24.241 y 24.714. No aplica a relaciones en RIFL ni a sector público, casas particulares y construcción | Desde 2026-12-01 (Decreto 1228/2026 prorrogó el 2026-11-01 original); rige por `accrual` | Ley 27.802, Decreto 408/2026 art. 24, Decreto 1228/2026 |
 | Recibo y costo laboral (art. 140 LCT) | Recibo sin costo laboral | Cuatro secciones, contribuciones patronales por trabajador y resumen de costo laboral por rubro; antigüedad reconocida si difiere del ingreso | Desde 2026-06-01; rige por `accrual` | Decreto 407/2026 |
 | Beneficios sociales (art. 103 bis) | Lista anterior | Lista ampliada (comedor externo, planes médicos, capacitación), no remunerativos | 2026-03-06; `accrual` | Ley 27.802 |
 | Propinas (art. 104) | Remunerativas si son habituales | No remunerativas aunque sean habituales | 2026-03-06; `accrual` | Ley 27.802 |
 | Componentes dinámicos (art. 104 bis) | No existe | Conceptos que no generan derecho adquirido; atributo del concepto | 2026-03-06; `accrual` | Ley 27.802 |
 | Moneda de pago (art. 105) | Pesos; salario en especie admitido | Admite moneda extranjera; elimina el salario en especie | 2026-03-06; `payment` | Ley 27.802 |
-| Tope de retenciones sindicales (art. 133) | Sin tope general | 2%: **a verificar** (una sola fuente secundaria) | 2026-03-06; `accrual` | Ley 27.802 |
+| Tope de aportes sindicales por convenio (art. 133, modifica art. 9 Ley 14.250) | Lo que fije cada CCT (por ejemplo, aporte solidario de Comercio del 2,5%) | Aportes y contribuciones de convenio a favor del sindicato, de afiliados o no afiliados (aporte o cuota solidaria), hasta 2% de la remuneración. Excluye la cuota de afiliación. Base: básico de convenio y remuneraciones normales, habituales y mensuales; sin premios, horas extra, SAC ni sumas no remunerativas. Es una deducción del recibo, no una contribución. Suspendido en Comercio (CCT 130/75) por la Disposición DNRyRT 839/2026 mientras dure la cautelar | 2026-03-06; `accrual`; suspensión por CCT (R6) | Ley 27.802 art. 133, Decreto 407/2026, Disposición 839/2026 |
+| Tope de contribuciones patronales a cámaras empresarias (art. 133) | Lo que fije cada CCT | Hasta 0,5% de la remuneración; solo para empleadores afiliados a las cámaras firmantes | 2026-03-06; `accrual`; suspensión por CCT (R6) | Ley 27.802 art. 133, Decreto 407/2026 |
 | Antigüedad en reingreso (art. 18) | Se computa el período anterior | Solo si entre egreso y reingreso pasan menos de 2 años | 2026-03-06; `hire` | Ley 27.802 |
 | Base indemnizatoria (art. 245) | Mejor remuneración mensual, normal y habitual | Remuneración mensual devengada; excluye SAC, vacaciones y premios no mensuales; habitual si se devengó al menos 6 meses del último año; tope 3 veces el promedio del convenio con piso del 67% | 2026-03-06; `termination` | Ley 27.802 |
 | Preaviso | Régimen anterior | 1 mes hasta 5 años de antigüedad, 2 meses si supera 5; sin preaviso en período de prueba | 2026-03-06; `termination` | Ley 27.802 |
@@ -82,7 +83,7 @@ Los valores de esta tabla se cargan como parámetros GLOBAL (R11), nunca en el c
 | ID | Requisito | Verificación |
 |---|---|---|
 | `SPEC-CORE-75.R14` | **Aritmética decimal.** Montos y tasas en decimal exacto; nunca `float64`. Redondeo al centavo, mitad hacia arriba, por línea (el mismo criterio de Odoo para pesos). | Test: los casos de borde de redondeo dan el mismo centavo que Odoo. |
-| `SPEC-CORE-75.R15` | **Conceptos de la primera versión.** Básico por escala de CCT y período, antigüedad, presentismo, horas extra al 50% y 100% y banco de horas, adicionales de convenio, SAC, vacaciones, aportes (jubilación, INSSJP y obra social con tope SIPA), contribuciones patronales por rubro (con RIFL y FAL según R5), ART, cuotas sindicales con el tope del art. 133 cuando esté verificado, Ganancias 4ta categoría, gross-up, y liquidación final (art. 245, preaviso, integración del mes, vacaciones no gozadas, SAC proporcional). | Un caso dorado por concepto en R18. |
+| `SPEC-CORE-75.R15` | **Conceptos de la primera versión.** Básico por escala de CCT y período, antigüedad, presentismo, horas extra al 50% y 100% y banco de horas, adicionales de convenio, SAC, vacaciones, aportes (jubilación, INSSJP y obra social con tope SIPA), contribuciones patronales por rubro (con RIFL y FAL según R5), ART, cuotas sindicales con el tope del art. 133 y sus suspensiones por CCT, Ganancias 4ta categoría, gross-up, y liquidación final (art. 245, preaviso, integración del mes, vacaciones no gozadas, SAC proporcional). | Un caso dorado por concepto en R18. |
 | `SPEC-CORE-75.R16` | **Ganancias sin histórico.** Ganancias usa los acumulados que trae la corrida y las tablas del Art. 94 y del Art. 30 vigentes en el período. El motor no lee recibos anteriores. | Test: el mismo empleado con acumulados distintos da retenciones distintas sin acceso a base de datos. |
 | `SPEC-CORE-75.R17` | **Fórmulas de convenio en Starlark.** Cada CCT puede definir fórmulas en Starlark, sin acceso a archivos, red ni reloj. Programas precompilados en caché por hash; límite de pasos por ejecución (`SetMaxExecutionSteps`). Una fórmula que excede el límite o falla marca solo ese recibo con error. | Test: una fórmula con un bucle infinito corta por el límite y el resto de la corrida termina. |
 | `SPEC-CORE-75.R18` | **Paralelismo acotado.** Los recibos se calculan con un pool de goroutines del tamaño de `GOMAXPROCS` (patrón Swarm). Un error en un recibo no corta la corrida: la corrida termina `partial` con los recibos fallidos y su motivo. | Test con un recibo inválido entre 1.000: 999 correctos y estado `partial`. |
@@ -109,14 +110,14 @@ Feature: Motor de liquidación con régimen legal versionado
     And cada recibo informa regime_summary=legacy
 
   Scenario: Período con la ley vigente y el FAL en marcha
-    Given una corrida mensual del período 2026-11 de un empleador grande
+    Given una corrida mensual del período 2026-12 de un empleador grande
     When el motor la calcula
     Then aplica el FAL con la alícuota vigente para empleadores grandes
     And el recibo incluye el costo laboral por rubro
 
   Scenario: Alta alcanzada por el RIFL
     Given un empleado con fecha de alta 2026-06-15 y modalidad 710
-    When el motor calcula el período 2026-11
+    When el motor calcula el período 2026-12
     Then las contribuciones patronales usan las alícuotas RIFL
     And un empleado dado de alta en 2026-04 de la misma corrida usa el régimen general
 
@@ -160,13 +161,18 @@ Consultadas el 2026-12-07. Son fuentes secundarias; R13 exige cotejar cada valor
 - [Reforma laboral 2026: 4 cambios en la liquidación de sueldos (Estudio Maroni)](https://www.estudiocontablemaroni.com.ar/blog/posts/reforma-laboral-2026-los-4-cambios-que-ya-impactan-en-la-liquidacion-de-sueldos-c214828facdb/)
 - [Reforma laboral: qué cambia en los recibos de sueldo (Aconpy)](https://blog.aconpy.com/2026/03/27/reforma-laboral-que-cambia-en-los-recibos-de-sueldo-y-como-impacta-en-la-liquidacion/)
 - [Libro de Sueldos Digital en 2026 (Rankmi)](https://www.rankmi.com/blog/libro-de-sueldos-digital-en-2026-cambios-reforma-laboral)
+- [Decreto 408/2026, FAL (biblioteca de ARCA)](https://biblioteca.arca.gob.ar/dcp/DEC_C_000408_2026_05_29)
+- [El FAL ya rige: 1% o 2,5% (Eduardo German, 2026-12-02)](https://eduardogerman.com/2026/12/02/fondo-asistencia-laboral-fal-rige-indemnizaciones-1-2-5-por-ciento-2028/)
+- [Límites a las cuotas solidarias (Infobae)](https://www.infobae.com/politica/2026/03/11/la-reforma-laboral-les-puso-limites-a-las-cuotas-solidarias-pero-los-sindicatos-no-tienen-apuro-en-cumplir-con-la-ley/)
+- [Aportes sindicales: cambios de la Ley 27.802 (Estudio Piccinini)](https://www.estudiopiccinini.com.ar/leyes-reformas/aportes-y-contribuciones-sindicales-que-cambio-con-la-ley-27-802-y-su-reglamentacion/)
+- [Comercio: suspensión de los topes, Disposición 839/2026 (Arizmendi)](https://arizmendi.ar/comercio-suspenden-temporalmente-los-topes-de-la-ley-27-802-para-aportes-sindicales)
 - [Decreto 407/2026, reglamentación de la Ley 27.802 (PDF)](https://sindicatos.com.ar/wp-content/uploads/2026/06/REGLAMENTACION-REFORMA-LABORAL.pdf)
 
 ---
 
 ## 6. Preguntas Abiertas
 
-1. FAL: si sale de las contribuciones patronales o de aportes del trabajador (las fuentes no coinciden).
-2. Tope del 2% del art. 133: si aplica a todas las retenciones sindicales o solo a algunas.
+1. Tope del art. 133: si el 2% es un tope conjunto para todos los aportes de convenio del trabajador o uno por concepto (la ley habla en plural; falta el texto oficial completo).
+2. Si la suspensión de Comercio se extiende a otros CCT con cautelares propias.
 3. Cautelar: si al levantarse corresponde reliquidar los períodos suspendidos o solo aplicar desde la fecha de la Cámara.
 4. Quién firma `verified_by` en las tablas GLOBAL: Martin, un contador externo o ambos.
