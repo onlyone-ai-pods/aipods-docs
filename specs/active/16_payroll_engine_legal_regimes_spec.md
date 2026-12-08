@@ -96,6 +96,19 @@ Los valores de esta tabla se cargan como parámetros GLOBAL (R11), nunca en el c
 | `SPEC-CORE-75.R20` | **Medición antes de meta.** La spec no fija tiempos hasta medir la línea base de Odoo y del motor con 1.000 y 10.000 recibos. Meta inicial a confirmar con esa medición: 10.000 recibos en menos de 60 s en un worker de 4 vCPU. | Benchmark `BenchmarkRun10k` en CI con el resultado en el PR. |
 | `SPEC-CORE-75.R21` | **Métricas.** `aipods_payroll_receipts_total{status}`, `aipods_payroll_calc_seconds` (histograma por corrida) y `aipods_payroll_formula_errors_total`. Sin etiqueta de tenant ni de empleado, y sin montos. | Test del collector. |
 
+### 2.7 Aprovisionamiento de datos
+
+Hoy, en la suite Odoo, las reglas salariales, estructuras, categorías de CCT, parámetros y tablas de Ganancias se cargan como archivos XML al instalar cada módulo; las paritarias se cargan a mano con un asistente; y el motor Go de prueba siembra dos reglas fijas en MongoDB desde el código. La actualización remota (paquetes OTA) está diseñada pero el lado cliente no está implementado, y las tablas de Ganancias llegan hasta el segundo semestre de 2025. Esta sección define de dónde salen los datos del motor y cómo se mantienen.
+
+| ID | Requisito | Verificación |
+|---|---|---|
+| `SPEC-CORE-75.R22` | **Tipos de dato y responsable.** Cinco tipos, cada uno con su dueño: (1) institutos y parámetros legales (topes, alícuotas, SMVM, tablas Art. 94 y Art. 30): GLOBAL, los publica `platform_admin`; (2) catálogo de conceptos (código, clase, código ARCA para LSD, si es remunerativo y su base): GLOBAL, `platform_admin`; (3) escalas de CCT homologadas por categoría y vigencia: GLOBAL, `platform_admin`; (4) fórmulas Starlark por CCT: GLOBAL, `platform_admin`; (5) acuerdos de empresa, conceptos propios y overrides: por tenant, `tenant_admin`. | Test de permisos por tipo y rol. |
+| `SPEC-CORE-75.R23` | **Formato de carga.** Cada tipo se publica en lote con un archivo JSON validado por su JSON Schema en `contracts/` (`payroll_parameters.v1`, `payroll_concepts.v1`, `payroll_cct_scales.v1`, `payroll_formulas.v1`), por `POST /api/v1/admin/payroll/tables/:type`. Se acepta también CSV para escalas de CCT, que es como llegan las paritarias. | Test: un archivo válido entra; uno con una vigencia superpuesta para el mismo código responde 422 con las filas en conflicto. |
+| `SPEC-CORE-75.R24` | **Publicación en dos pasos.** Una carga primero queda `staged`: el core devuelve las diferencias contra lo vigente y corre los casos dorados afectados (R19) con las filas nuevas. Recién con `POST …/publish` pasa a `ACTIVE`. Una fórmula Starlark no se publica si falla un caso dorado de su CCT. | Test: una escala con error de tipeo que rompe un caso dorado queda en `staged` y no se usa en ninguna corrida. |
+| `SPEC-CORE-75.R25` | **Carga inicial desde Odoo.** Un comando `aipods-cli payroll import-odoo` lee los XML de datos de la suite Odoo (reglas, estructuras, categorías, parámetros, tablas de Ganancias) y genera los archivos de R23, con las fórmulas Python de cada regla traducidas a Starlark o marcadas para traducir a mano. La salida se revisa y se publica con R24; el comando nunca publica solo. | Test con los XML de la suite: genera archivos válidos y lista las reglas que no pudo traducir. |
+| `SPEC-CORE-75.R26` | **Calendario y huecos.** Cada tipo GLOBAL declara su cadencia (Ganancias por semestre, topes SIPA y SMVM por resolución, escalas por paritaria). Si una corrida cae en un período sin fila vigente para un dato que necesita, responde 422 nombrando el dato y el período, nunca usa el último valor conocido en silencio. Una alerta diaria avisa con 15 días de anticipación los datos sin fila para el período siguiente. | Test: una corrida de 2026-12 sin tabla Art. 94 del segundo semestre de 2026 responde 422. |
+| `SPEC-CORE-75.R27` | **Catálogo hacia Odoo.** `GET /api/v1/pods/payroll/catalog` devuelve el catálogo de conceptos vigente (GLOBAL más los del tenant) para que Odoo cree o actualice sus `hr.salary.rule` con el mismo código, categoría y código ARCA, y pueda armar asientos y LSD con los resultados. Odoo no define conceptos que el motor no conozca. | Test: un concepto nuevo del tenant aparece en el catálogo de ese tenant y no en el de otro. |
+
 ---
 
 ## 3. Escenarios de Aceptación (Gherkin BDD)
@@ -137,6 +150,16 @@ Feature: Motor de liquidación con régimen legal versionado
     Given el instituto tope_retencion_sindical sin verified_by
     When un tenant productivo envía una corrida
     Then el sistema responde HTTP 422 nombrando el instituto
+
+  Scenario: Paritaria cargada con un error
+    Given una escala de Comercio en staged con un básico mal tipeado
+    When el core corre los casos dorados de Comercio
+    Then informa los casos que cambian y la escala no pasa a ACTIVE
+
+  Scenario: Período sin tabla de Ganancias
+    Given ninguna tabla Art. 94 vigente para 2026-12
+    When un tenant envía una corrida de 2026-12
+    Then el sistema responde HTTP 422 nombrando la tabla y el período
 ```
 
 ---
@@ -144,10 +167,11 @@ Feature: Motor de liquidación con régimen legal versionado
 ## 4. Plan de Implementación
 
 1. Contrato `payroll_run.v1` y salida, con casos dorados exportados de Odoo.
-2. Migración de tablas, store con filtro de tenant y API de publicación de filas.
+2. Migración de tablas, store con filtro de tenant, carga en dos pasos (R23, R24) y carga inicial desde los XML de Odoo (R25).
 3. Motor `legacy`: escalas CCT, aportes con tope, contribuciones, SAC, Ganancias. Paridad al 100%.
 4. Institutos de la Ley 27.802, uno por PR, cada uno con su fila verificada.
 5. Starlark, pool de goroutines, métricas y benchmark.
+6. Catálogo hacia Odoo (R27) y alertas de huecos (R26).
 
 Cada PR de código va en rama `feat/` con referencia a `SPEC-CORE-75`, después de mergear esta spec. Gates: `go vet`, `gosec`, `go test`.
 
